@@ -1,0 +1,141 @@
+@import "tailwindcss";
+
+:root {
+  /* LuxStay Theme */
+  --bg-primary: #ffffff;
+  --bg-secondary: #fbfaf7;
+  --bg-card: #ffffff;
+  --bg-hover: #f6f3ec;
+  --border: #e9e3d4;
+
+  --text-primary: #1c2333;
+  --text-secondary: #5b6275;
+  --text-muted: #9499a8;
+
+  --accent: #b8860b;
+  --accent-light: #c9962b;
+  --accent-glow: rgba(184, 134, 11, 0.1);
+
+  --navy: #1c2333;
+  --navy-light: #2b3450;
+
+  --success: #0f7a52;
+  --warning: #b8740b;
+  --danger: #b3382c;
+  --info: #2b5a9e;
+}
+
+/* Safe Global Styles */
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: "Inter", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  cursor: pointer;
+}
+
+code {
+  font-family: ui-monospace, monospace;
+}
+
+/* Scrollbar */
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-primary);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #d8cfb6;
+}
+
+/* Components */
+
+@layer components {
+  .card {
+    @apply bg-white rounded-2xl border shadow-sm;
+    border-color: var(--border);
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-sm font-medium text-white transition-all duration-150 hover:-translate-y-px hover:shadow-md disabled:opacity-50;
+    background: var(--navy);
+  }
+
+  .btn-primary:hover {
+    background: var(--navy-light);
+  }
+
+  .btn-gold {
+    @apply inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-sm font-medium text-white transition-all duration-150 hover:-translate-y-px hover:shadow-md disabled:opacity-50;
+    background: var(--accent);
+  }
+
+  .btn-gold:hover {
+    background: var(--accent-light);
+  }
+
+  .btn-ghost {
+    @apply inline-flex items-center gap-2 rounded-lg border px-5 py-2.5 text-sm font-medium transition-all duration-150;
+    border-color: var(--border);
+    color: var(--text-secondary);
+  }
+
+  .btn-ghost:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .badge {
+    @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold;
+  }
+}
+
+/* Animations */
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.3s ease;
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.4;
+  }
+}
+
+.pulse-dot {
+  animation: pulse-dot 1.5s infinite;
+}
