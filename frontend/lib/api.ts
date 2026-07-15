@@ -49,13 +49,10 @@ api.interceptors.response.use(
 
       if (!refreshToken) {
         isRefreshing = false;
-        // TEMP DEBUG: redirect disabled so you can see the real error in console/network tab.
-        // Re-enable this block once auth is confirmed working:
-        // if (typeof window !== 'undefined') {
-        //   localStorage.clear();
-        //   window.location.href = '/login';
-        // }
-        console.error('[AUTH DEBUG] No refresh token, would normally redirect to /login. Original error:', err);
+        if (typeof window !== 'undefined') {
+          localStorage.clear();
+          window.location.href = '/login';
+        }
         return Promise.reject(err);
       }
 
@@ -70,10 +67,10 @@ api.interceptors.response.use(
         return api(original!);
       } catch (refreshErr) {
         processQueue(refreshErr, null);
-        console.error('[AUTH DEBUG] Refresh call itself failed, would normally redirect to /login. Error:', refreshErr);
-        // TEMP DEBUG: redirect disabled — re-enable once confirmed working:
-        // localStorage.clear();
-        // window.location.href = '/login';
+        if (typeof window !== 'undefined') {
+          localStorage.clear();
+          window.location.href = '/login';
+        }
         return Promise.reject(refreshErr);
       } finally {
         isRefreshing = false;

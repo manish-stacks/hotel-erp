@@ -1,8 +1,18 @@
-// src/routes/index.js
-const express = require('express');
-const router  = express.Router();
+const express   = require('express');
+const rateLimit = require('express-rate-limit');
+const router    = express.Router();
 
 const { authenticate, authorize, requireRole } = require('../middleware/auth');
+
+// Strict limiter only for login — brute-force protection without
+// affecting normal authenticated traffic (general limiter is in server.js).
+const loginLimiter = rateLimit({
+  windowMs: parseInt(process.env.AUTH_RATE_LIMIT_WINDOW_MS || 900000), // 15 min
+  max:      parseInt(process.env.AUTH_RATE_LIMIT_MAX || 20),
+  standardHeaders: true,
+  legacyHeaders:   false,
+  message: { success: false, error: { code: 'RATE_LIMIT', message: 'Too many login attempts, try again later' } },
+});
 
 const auth       = require('../controllers/authController');
 const rooms      = require('../controllers/roomsController');
@@ -14,9 +24,10 @@ const inventory  = require('../controllers/inventoryController');
 const billing    = require('../controllers/billingController');
 const staff      = require('../controllers/staffController');
 const whatsapp   = require('../controllers/whatsappController');
+const logs       = require('../controllers/logsController');
 
 // ── Auth routes (public) ──────────────────────────────────────
-router.post('/auth/login',           auth.login);
+router.post('/auth/login',           loginLimiter, auth.login);
 router.post('/auth/refresh',         auth.refresh);
 router.post('/auth/logout',          auth.logout);
 router.get ('/auth/me',              authenticate, auth.me);
@@ -44,12 +55,17 @@ router.post  ('/rooms',               authenticate, authorize('rooms','create'),
 router.put   ('/rooms/:id',           authenticate, authorize('rooms','edit'),   rooms.updateRoom);
 router.patch ('/rooms/:id/status',    authenticate, authorize('rooms','edit'),   rooms.updateStatus);
 router.delete('/rooms/:id',           authenticate, authorize('rooms','delete'), rooms.deleteRoom);
+router.post  ('/rooms/:id/images',                authenticate, authorize('rooms','edit'), rooms.addRoomImage);
+router.delete('/rooms/:id/images/:imageId',       authenticate, authorize('rooms','edit'), rooms.deleteRoomImage);
+router.patch ('/rooms/:id/images/:imageId/primary', authenticate, authorize('rooms','edit'), rooms.setPrimaryImage);
 
 // ── Bookings ──────────────────────────────────────────────────
 router.get   ('/bookings',              authenticate, authorize('bookings','view'),   bookings.getBookings);
 router.get   ('/bookings/today',        authenticate, authorize('bookings','view'),   bookings.getTodayActivity);
 router.get   ('/bookings/:id',          authenticate, authorize('bookings','view'),   bookings.getBooking);
+router.get   ('/bookings/:id/folio',    authenticate, authorize('bookings','view'),   bookings.getFolio);
 router.post  ('/bookings',              authenticate, authorize('bookings','create'), bookings.createBooking);
+router.post  ('/bookings/:id/payment',  authenticate, authorize('billing','create'),  bookings.recordBookingPayment);
 router.post  ('/bookings/:id/checkin',  authenticate, authorize('bookings','edit'),   bookings.checkIn);
 router.post  ('/bookings/:id/checkout', authenticate, authorize('bookings','edit'),   bookings.checkOut);
 router.patch ('/bookings/:id/cancel',   authenticate, authorize('bookings','delete'), bookings.cancelBooking);
@@ -64,6 +80,7 @@ router.put ('/guests/:id',  authenticate, authorize('guests','edit'),   guests.u
 router.get   ('/restaurant/tables',       authenticate, authorize('restaurant','view'),   require('../controllers/restaurantController').getTables);
 router.patch ('/restaurant/tables/:id',   authenticate, authorize('restaurant','edit'),   require('../controllers/restaurantController').updateTable);
 router.get   ('/restaurant/menu',         authenticate, authorize('restaurant','view'),   require('../controllers/restaurantController').getMenu);
+router.get   ('/restaurant/categories',   authenticate, authorize('restaurant','view'),   require('../controllers/restaurantController').getFoodCategories);
 router.post  ('/restaurant/menu',         authenticate, authorize('restaurant','create'), require('../controllers/restaurantController').createMenuItem);
 router.put   ('/restaurant/menu/:id',     authenticate, authorize('restaurant','edit'),   require('../controllers/restaurantController').updateMenuItem);
 router.delete('/restaurant/menu/:id',     authenticate, authorize('restaurant','edit'),   require('../controllers/restaurantController').deleteMenuItem);
@@ -76,6 +93,7 @@ router.patch ('/kot/:id/status',   authenticate, authorize('kitchen','edit'),   
 
 // ── Inventory ─────────────────────────────────────────────────
 router.get   ('/inventory',              authenticate, authorize('inventory','view'),   inventory.getItems);
+router.get   ('/inventory/categories',   authenticate, authorize('inventory','view'),   inventory.getCategories);
 router.get   ('/inventory/low-stock',    authenticate, authorize('inventory','view'),   inventory.getLowStock);
 router.get   ('/inventory/transactions', authenticate, authorize('inventory','view'),   inventory.getTransactions);
 router.post  ('/inventory',              authenticate, authorize('inventory','create'), inventory.createItem);
@@ -91,20 +109,35 @@ router.get   ('/invoices/:id/pdf',    authenticate, authorize('billing','view'),
 router.post  ('/invoices',            authenticate, authorize('billing','create'), billing.createInvoice);
 router.post  ('/invoices/:id/payment',authenticate, authorize('billing','approve'),billing.recordPayment);
 router.get   ('/expenses',            authenticate, authorize('accounting','view'),  billing.getExpenses);
+router.get   ('/expense-categories',  authenticate, authorize('accounting','view'),  billing.getExpenseCategories);
 router.post  ('/expenses',            authenticate, authorize('accounting','create'),billing.createExpense);
 
 // ── Staff ─────────────────────────────────────────────────────
 router.get   ('/staff',               authenticate, authorize('staff','view'),   staff.getStaff);
+router.get   ('/staff/assignable',    authenticate, authorize('rooms','edit'),   staff.getAssignable);
 router.get   ('/staff/:id',           authenticate, authorize('staff','view'),   staff.getStaffMember);
 router.post  ('/staff',               authenticate, authorize('staff','create'), staff.createStaff);
 router.put   ('/staff/:id',           authenticate, authorize('staff','edit'),   staff.updateStaff);
+router.delete('/staff/:id',           authenticate, authorize('staff','edit'),   staff.deactivateStaff);
+router.get   ('/roles',               authenticate, authorize('staff','view'),   staff.getRoles);
+router.get   ('/departments',         authenticate, authorize('staff','view'),   staff.getDepartments);
 router.get   ('/attendance',          authenticate, authorize('staff','view'),   staff.getAttendance);
 router.post  ('/attendance',          authenticate, authorize('staff','edit'),   staff.markAttendance);
+router.get   ('/permissions',          authenticate, authorize('staff','view'),   staff.getPermissionCatalog);
+router.get   ('/staff/:id/permissions', authenticate, authorize('staff','view'),   staff.getStaffPermissions);
+router.put   ('/staff/:id/permissions', authenticate, authorize('staff','edit'),   staff.setStaffPermissions);
+router.get   ('/leaves',               authenticate, authorize('staff','view'),   staff.getLeaves);
+router.post  ('/leaves',               authenticate, authorize('staff','edit'),   staff.requestLeave);
+router.patch ('/leaves/:id',           authenticate, authorize('staff','edit'),   staff.updateLeaveStatus);
 
 // ── WhatsApp ─────────────────────────────────────────────────
 router.post('/whatsapp/send',         authenticate, requireRole('manager','receptionist','cashier'), whatsapp.sendMessage);
 router.get ('/whatsapp/logs',         authenticate, authorize('settings','view'), whatsapp.getLogs);
 router.post('/whatsapp/webhook',      whatsapp.webhook);  // public, verified by token
+
+// ── System logs ──────────────────────────────────────────────
+router.get('/audit-logs',   authenticate, authorize('settings','view'), logs.getAuditLogs);
+router.get('/night-audit',  authenticate, authorize('reports','view'),  logs.getNightAudit);
 
 // ── Housekeeping ──────────────────────────────────────────────
 router.get ('/housekeeping',          authenticate, authorize('rooms','view'),  require('../controllers/housekeepingController').getTasks);

@@ -68,7 +68,14 @@ async function updateMenuItem(req, res, next) {
       `UPDATE menu_items SET name=COALESCE(?,name), price=COALESCE(?,price),
        description=COALESCE(?,description), is_available=COALESCE(?,is_available),
        category_id=COALESCE(?,category_id) WHERE id=?`,
-      [name, price, description, is_available, category_id, req.params.id]
+      [
+        name ?? null,
+        price ?? null,
+        description ?? null,
+        is_available ?? null,
+        category_id ?? null,
+        req.params.id
+      ]
     );
     return success(res, {}, 'Menu item updated');
   } catch (err) { next(err); }
@@ -81,7 +88,14 @@ async function deleteMenuItem(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { getTables, updateTable, getMenu, createMenuItem, updateMenuItem, deleteMenuItem };
+async function getFoodCategories(req, res, next) {
+  try {
+    const rows = await query('SELECT id, name FROM food_categories ORDER BY sort_order, name');
+    return success(res, rows);
+  } catch (err) { next(err); }
+}
+
+module.exports = { getTables, updateTable, getMenu, createMenuItem, updateMenuItem, deleteMenuItem, getFoodCategories };
 
 // ─────────────────────────────────────────────────────────────
 // src/controllers/housekeepingController.js

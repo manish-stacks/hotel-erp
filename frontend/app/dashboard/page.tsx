@@ -13,6 +13,7 @@ export default function DashboardPage() {
   const [chart, setChart]   = useState<any[]>([]);
   const [low, setLow]       = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError]   = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -23,8 +24,23 @@ export default function DashboardPage() {
       setStats(s.data.data);
       setChart(c.data.data);
       setLow(l.data.data);
+    }).catch((err) => {
+      const msg = err?.response?.status === 429
+        ? 'Too many requests — please wait a moment and refresh.'
+        : 'Could not load dashboard data. Please try again.';
+      setError(msg);
     }).finally(() => setLoading(false));
   }, []);
+
+  if (error) {
+    return (
+      <AppLayout>
+        <div className="flex h-[60vh] items-center justify-center text-[var(--text-muted)]">
+          {error}
+        </div>
+      </AppLayout>
+    );
+  }
 
   if (loading || !stats) {
     return (

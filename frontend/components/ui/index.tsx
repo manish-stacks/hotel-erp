@@ -1,7 +1,7 @@
 'use client';
 // components/ui/index.tsx — shared UI primitives (LuxStay navy & brass theme)
 
-import { ReactNode } from 'react';
+import { ReactNode, ChangeEvent } from 'react';
 import { X } from 'lucide-react';
 
 // ── Page Header ───────────────────────────────────────────────
@@ -101,6 +101,10 @@ const STATUS_STYLES: Record<string, { bg: string; color: string }> = {
   regular:     { bg: '#f1efe9', color: '#7a7e6e' },
   vip:         { bg: '#faf1e0', color: '#b8740b' },
   platinum:    { bg: '#f7f0df', color: '#b8860b' },
+  // Laundry
+  collected:   { bg: '#e9f0fa', color: '#2b5a9e' },
+  in_wash:     { bg: '#faf1e0', color: '#b8740b' },
+  delivered:   { bg: '#eaf6ef', color: '#0f7a52' },
 };
 
 export function StatusBadge({ status }: { status: string }) {
@@ -187,5 +191,69 @@ export function Spinner({ size = 20 }: { size?: number }) {
       className="animate-spin rounded-full border-2 border-[var(--border)]"
       style={{ width: size, height: size, borderTopColor: 'var(--accent)' }}
     />
+  );
+}
+
+// ── Photo / document capture ──────────────────────────────────
+// Reads a chosen (or camera-captured) image as a base64 data URL.
+// Works on mobile: `capture="environment"` opens the rear camera.
+interface PhotoInputProps {
+  label: string;
+  value?: string | null;                 // data URL or existing /uploads path
+  onChange: (dataUrl: string | null) => void;
+  required?: boolean;
+}
+export function PhotoInput({ label, value, onChange, required }: PhotoInputProps) {
+  const API = process.env.NEXT_PUBLIC_API_URL?.replace(/\/api\/v1$/, '') || '';
+  const preview = value
+    ? (value.startsWith('data:') ? value : `${API}${value}`)
+    : null;
+
+  function handleFile(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => onChange(reader.result as string);
+    reader.readAsDataURL(file);
+  }
+
+  return (
+    <div className="mb-5">
+      <label>
+        {label}{required && <span className="ml-0.5 text-[var(--danger)]">*</span>}
+      </label>
+      <div
+        style={{
+          display: 'flex', alignItems: 'center', gap: 12,
+          border: '1px dashed var(--border)', borderRadius: 10, padding: 10,
+          background: 'var(--bg-secondary)',
+        }}
+      >
+        <div style={{
+          width: 72, height: 52, borderRadius: 8, overflow: 'hidden', flexShrink: 0,
+          background: 'var(--bg-hover)', display: 'flex', alignItems: 'center',
+          justifyContent: 'center', fontSize: 11, color: 'var(--text-muted)',
+        }}>
+          {preview
+            // eslint-disable-next-line @next/next/no-img-element
+            ? <img src={preview} alt={label} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            : 'No image'}
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <label className="btn-ghost" style={{ padding: '6px 12px', fontSize: 12, margin: 0 }}>
+            {preview ? 'Replace' : 'Upload'}
+            <input type="file" accept="image/*" onChange={handleFile} style={{ display: 'none' }} />
+          </label>
+          <label className="btn-ghost" style={{ padding: '6px 12px', fontSize: 12, margin: 0 }}>
+            Camera
+            <input type="file" accept="image/*" capture="environment" onChange={handleFile} style={{ display: 'none' }} />
+          </label>
+          {preview && (
+            <button type="button" className="btn-ghost" style={{ padding: '6px 12px', fontSize: 12 }}
+              onClick={() => onChange(null)}>Remove</button>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }

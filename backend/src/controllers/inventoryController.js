@@ -108,4 +108,11 @@ async function createSupplier(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { getItems, getLowStock, getTransactions, createItem, updateItem, stockIn, getSuppliers, createSupplier };
+async function getCategories(req, res, next) {
+  try {
+    const rows = await query('SELECT id, name FROM inventory_categories ORDER BY name');
+    return success(res, rows);
+  } catch (err) { next(err); }
+}
+
+module.exports = { getItems, getLowStock, getTransactions, createItem, updateItem, stockIn, getSuppliers, createSupplier, getCategories };

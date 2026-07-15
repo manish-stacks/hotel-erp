@@ -98,20 +98,27 @@ async function logout(req, res, next) {
 async function me(req, res, next) {
   try {
     const [user] = await query(
-      `SELECT u.id, u.name, u.email, u.phone, r.name AS role, u.last_login_at, u.created_at
+      `SELECT u.id, u.name, u.email, u.phone, r.name AS role, u.custom_permissions, u.last_login_at, u.created_at
        FROM users u JOIN roles r ON u.role_id = r.id
        WHERE u.id = ?`,
       [req.user.id]
     );
 
-    const permissions = await query(
-      `SELECT p.module, p.action
-       FROM role_permissions rp
-       JOIN permissions p ON rp.permission_id = p.id
-       JOIN roles r ON rp.role_id = r.id
-       WHERE r.name = ?`,
-      [user.role]
-    );
+    const permissions = user.custom_permissions
+      ? await query(
+          `SELECT p.module, p.action
+           FROM user_permissions up JOIN permissions p ON up.permission_id = p.id
+           WHERE up.user_id = ?`,
+          [user.id]
+        )
+      : await query(
+          `SELECT p.module, p.action
+           FROM role_permissions rp
+           JOIN permissions p ON rp.permission_id = p.id
+           JOIN roles r ON rp.role_id = r.id
+           WHERE r.name = ?`,
+          [user.role]
+        );
 
     return success(res, { ...user, permissions });
   } catch (err) {

@@ -50,7 +50,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   function hasPermission(module: string, action: string): boolean {
     if (!user) return false;
-    if (user.role === 'owner') return true;
+    if (user.role === 'owner' || user.role === 'manager') return true;
     return user.permissions?.some(p => p.module === module && p.action === action) ?? false;
   }
 

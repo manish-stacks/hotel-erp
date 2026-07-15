@@ -49,7 +49,7 @@ async function updateOrder(req, res, next) {
     await query(
       `UPDATE laundry_orders SET status=COALESCE(?,status), amount=COALESCE(?,amount),
        actual_delivery=COALESCE(?,actual_delivery) WHERE id=?`,
-      [status, amount, actual_delivery||null, req.params.id]
+      [status ?? null, amount ?? null, actual_delivery ?? null, req.params.id]
     );
     return success(res, {}, 'Order updated');
   } catch (err) { next(err); }

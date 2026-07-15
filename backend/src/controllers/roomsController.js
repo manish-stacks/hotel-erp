@@ -1,5 +1,6 @@
 // src/controllers/roomsController.js
 const { query, transaction } = require('../config/database');
+const { saveDataUrl } = require('../utils/upload');
 const { success, created, paginated, NotFoundError, BadRequestError } = require('../utils/response');
 
 /**
@@ -149,7 +150,14 @@ async function updateRoom(req, res, next) {
         description   = COALESCE(?, description),
         is_active     = COALESCE(?, is_active)
        WHERE id = ?`,
-      [room_type_id, floor, current_rate, description, is_active, req.params.id]
+      [
+        room_type_id ?? null,
+        floor ?? null,
+        current_rate ?? null,
+        description ?? null,
+        is_active ?? null,
+        req.params.id
+      ]
     );
     return success(res, {}, 'Room updated');
   } catch (err) { next(err); }
@@ -222,7 +230,54 @@ async function getFloorPlan(req, res, next) {
   } catch (err) { next(err); }
 }
 
+/**
+ * POST /api/v1/rooms/:id/images  { image (base64/url), caption?, is_primary? }
+ */
+async function addRoomImage(req, res, next) {
+  try {
+    const [room] = await query('SELECT id FROM rooms WHERE id = ?', [req.params.id]);
+    if (!room) throw new NotFoundError('Room not found');
+    const { image, caption, is_primary } = req.body;
+    if (!image) throw new BadRequestError('image required');
+    const url = await saveDataUrl(image, 'room-images');
+    if (!url) throw new BadRequestError('Invalid image');
+
+    await transaction(async (conn) => {
+      if (is_primary) await conn.execute('UPDATE room_images SET is_primary = 0 WHERE room_id = ?', [room.id]);
+      await conn.execute(
+        'INSERT INTO room_images (room_id, url, caption, is_primary) VALUES (?,?,?,?)',
+        [room.id, url, caption || null, is_primary ? 1 : 0]
+      );
+    });
+    return created(res, { url }, 'Image added');
+  } catch (err) { next(err); }
+}
+
+/**
+ * DELETE /api/v1/rooms/:id/images/:imageId
+ */
+async function deleteRoomImage(req, res, next) {
+  try {
+    await query('DELETE FROM room_images WHERE id = ? AND room_id = ?', [req.params.imageId, req.params.id]);
+    return success(res, {}, 'Image removed');
+  } catch (err) { next(err); }
+}
+
+/**
+ * PATCH /api/v1/rooms/:id/images/:imageId/primary
+ */
+async function setPrimaryImage(req, res, next) {
+  try {
+    await transaction(async (conn) => {
+      await conn.execute('UPDATE room_images SET is_primary = 0 WHERE room_id = ?', [req.params.id]);
+      await conn.execute('UPDATE room_images SET is_primary = 1 WHERE id = ? AND room_id = ?', [req.params.imageId, req.params.id]);
+    });
+    return success(res, {}, 'Primary image set');
+  } catch (err) { next(err); }
+}
+
 module.exports = {
   getRooms, getRoom, createRoom, updateRoom, updateStatus,
   deleteRoom, getRoomTypes, checkAvailability, getFloorPlan,
+  addRoomImage, deleteRoomImage, setPrimaryImage,
 };

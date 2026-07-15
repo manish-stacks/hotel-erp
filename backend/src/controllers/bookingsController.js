@@ -189,85 +189,204 @@ async function checkIn(req, res, next) {
 /**
  * POST /api/v1/bookings/:id/checkout
  */
-async function checkOut(req, res, next) {
+/**
+ * Compute the live folio (running bill) for a booking.
+ * F&B counts every non-cancelled KOT tied to the booking, so any food
+ * a receptionist/waiter posts to the room shows up immediately.
+ */
+async function computeFolio(bookingId) {
+  const [b] = await query(
+    `SELECT b.id, b.status, b.room_id, b.guest_id, b.booking_ref, b.nights,
+            b.total_room_amount, b.advance_paid,
+            g.name AS guest_name, r.room_number
+     FROM bookings b
+     JOIN guests g ON b.guest_id = g.id
+     JOIN rooms  r ON b.room_id  = r.id
+     WHERE b.id = ?`,
+    [bookingId]
+  );
+  if (!b) return null;
+
+  const [fnbTotal] = await query(
+    `SELECT COALESCE(SUM(ki.unit_price * ki.quantity),0) AS total
+     FROM kot_orders ko JOIN kot_items ki ON ko.id = ki.kot_id
+     WHERE ko.booking_id = ? AND ko.status <> 'cancelled'`,
+    [bookingId]
+  );
+  const [laundryTotal] = await query(
+    `SELECT COALESCE(SUM(amount),0) AS total FROM laundry_orders
+     WHERE booking_id = ? AND status <> 'cancelled'`,
+    [bookingId]
+  );
+
+  const roomAmt    = parseFloat(b.total_room_amount) || 0;
+  const fnbAmt     = parseFloat(fnbTotal.total)      || 0;
+  const laundryAmt = parseFloat(laundryTotal.total)  || 0;
+  const advance    = parseFloat(b.advance_paid)      || 0;
+  const subtotal   = +(roomAmt + fnbAmt + laundryAmt).toFixed(2);
+  const cgst       = +(subtotal * 0.06).toFixed(2);
+  const sgst       = +(subtotal * 0.06).toFixed(2);
+  const total      = +(subtotal + cgst + sgst).toFixed(2);
+  const balance    = +(total - advance).toFixed(2);
+
+  return { booking: b, roomAmt, fnbAmt, laundryAmt, subtotal, cgst, sgst, total, advance, balance };
+}
+
+/**
+ * GET /api/v1/bookings/:id/folio
+ * Live bill breakdown — used for the checkout screen and pre-bill print.
+ */
+async function getFolio(req, res, next) {
   try {
-    const [b] = await query(
-      `SELECT b.id, b.status, b.room_id, b.guest_id, b.booking_ref,
-              b.total_room_amount, b.advance_paid
-       FROM bookings b WHERE b.id = ?`,
-      [req.params.id]
-    );
+    const f = await computeFolio(req.params.id);
+    if (!f) throw new NotFoundError('Booking not found');
+    return success(res, {
+      booking_id:   f.booking.id,
+      booking_ref:  f.booking.booking_ref,
+      guest_name:   f.booking.guest_name,
+      room_number:  f.booking.room_number,
+      nights:       f.booking.nights,
+      status:       f.booking.status,
+      room_amount:  f.roomAmt,
+      fnb_amount:   f.fnbAmt,
+      laundry_amount: f.laundryAmt,
+      subtotal:     f.subtotal,
+      cgst: f.cgst, sgst: f.sgst,
+      total_amount: f.total,
+      advance_paid: f.advance,
+      balance_due:  f.balance,
+    });
+  } catch (err) { next(err); }
+}
+
+/**
+ * POST /api/v1/bookings/:id/payment  { amount, payment_mode, transaction_ref?, notes? }
+ * Collect an advance / partial payment DURING the stay. Bumps advance_paid
+ * and logs the payment. Can be called any number of times before checkout.
+ */
+async function recordBookingPayment(req, res, next) {
+  try {
+    const { amount, payment_mode, transaction_ref, notes } = req.body;
+    const amt = parseFloat(amount);
+    if (!amt || amt <= 0)   throw new BadRequestError('A positive amount is required');
+    if (!payment_mode)      throw new BadRequestError('payment_mode is required');
+
+    const [b] = await query('SELECT id, status, advance_paid FROM bookings WHERE id = ?', [req.params.id]);
     if (!b) throw new NotFoundError('Booking not found');
-    if (b.status !== 'checked_in')
-      throw new BadRequestError('Guest must be checked in first');
-
-    // Aggregate all charges
-    const [fnbTotal] = await query(
-      `SELECT COALESCE(SUM(ki.unit_price * ki.quantity),0) AS total
-       FROM kot_orders ko JOIN kot_items ki ON ko.id = ki.kot_id
-       WHERE ko.booking_id = ? AND ko.status = 'served'`,
-      [b.id]
-    );
-    const [laundryTotal] = await query(
-      `SELECT COALESCE(SUM(amount),0) AS total FROM laundry_orders WHERE booking_id = ?`,
-      [b.id]
-    );
-
-    const roomAmt    = parseFloat(b.total_room_amount)   || 0;
-    const fnbAmt     = parseFloat(fnbTotal.total)         || 0;
-    const laundryAmt = parseFloat(laundryTotal.total)     || 0;
-    const subtotal   = roomAmt + fnbAmt + laundryAmt;
-    const cgst       = +(subtotal * 0.06).toFixed(2);
-    const sgst       = +(subtotal * 0.06).toFixed(2);
-    const total      = +(subtotal + cgst + sgst).toFixed(2);
-    const balance    = +(total - parseFloat(b.advance_paid)).toFixed(2);
+    if (!['pending', 'confirmed', 'checked_in'].includes(b.status))
+      throw new BadRequestError('Cannot collect payment for this booking');
 
     await transaction(async (conn) => {
+      await conn.execute('UPDATE bookings SET advance_paid = advance_paid + ? WHERE id = ?', [amt, b.id]);
       await conn.execute(
-        "UPDATE bookings SET status = 'checked_out', actual_checkout = NOW() WHERE id = ?",
-        [b.id]
+        `INSERT INTO payments (invoice_id, booking_id, amount, payment_mode, transaction_ref, received_by, notes)
+         VALUES (NULL,?,?,?,?,?,?)`,
+        [b.id, amt, payment_mode, transaction_ref || null, req.user.id, notes || null]
       );
-      await conn.execute(
-        "UPDATE rooms SET status = 'cleaning' WHERE id = ?",
-        [b.room_id]
-      );
+    });
 
-      // Create final invoice
+    const newPaid = +(parseFloat(b.advance_paid) + amt).toFixed(2);
+    return success(res, { advance_paid: newPaid }, 'Payment recorded');
+  } catch (err) { next(err); }
+}
+
+/**
+ * POST /api/v1/bookings/:id/checkout  { settle_amount?, payment_mode? }
+ * Guest can ONLY be checked out once the full bill is settled. Any remaining
+ * balance can be collected in the same call via settle_amount. Generates the
+ * final paid invoice and returns invoice_id (for the printable bill).
+ */
+async function checkOut(req, res, next) {
+  try {
+    const f = await computeFolio(req.params.id);
+    if (!f) throw new NotFoundError('Booking not found');
+    if (f.booking.status !== 'checked_in')
+      throw new BadRequestError('Guest must be checked in first');
+
+    const settle = parseFloat(req.body.settle_amount) || 0;
+    const mode   = req.body.payment_mode;
+    if (settle > 0 && !mode) throw new BadRequestError('payment_mode required to collect payment');
+
+    const paidAfter = +(f.advance + settle).toFixed(2);
+    if (paidAfter + 0.01 < f.total) {
+      const stillDue = +(f.total - paidAfter).toFixed(2);
+      throw new BadRequestError(
+        `Outstanding balance ₹${stillDue.toFixed(2)}. Collect full payment before checkout.`
+      );
+    }
+
+    const b = f.booking;
+    let invoiceId;
+    await transaction(async (conn) => {
+      if (settle > 0) {
+        await conn.execute('UPDATE bookings SET advance_paid = advance_paid + ? WHERE id = ?', [settle, b.id]);
+      }
+      await conn.execute(
+        "UPDATE bookings SET status = 'checked_out', actual_checkout = NOW() WHERE id = ?", [b.id]);
+      await conn.execute(
+        "UPDATE rooms SET status = 'cleaning' WHERE id = ?", [b.room_id]);
+
       const invNumber = 'INV-' + new Date().getFullYear() + '-' + String(b.id).padStart(4, '0');
       const [invResult] = await conn.execute(
         `INSERT INTO invoices
            (invoice_number, invoice_type, booking_id, guest_id,
             subtotal, cgst_amount, sgst_amount, total_amount, paid_amount, status, created_by)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+         VALUES (?,?,?,?,?,?,?,?,?,'paid',?)`,
         [invNumber, 'combined', b.id, b.guest_id,
-         subtotal, cgst, sgst, total, parseFloat(b.advance_paid),
-         balance <= 0 ? 'paid' : 'partial', req.user.id]
+         f.subtotal, f.cgst, f.sgst, f.total, f.total, req.user.id]
+      );
+      invoiceId = invResult.insertId;
+
+      // Fetch each dish ordered to the room so the bill is fully itemised
+      const foodLines = await query(
+        `SELECT mi.name AS name, SUM(ki.quantity) AS qty, ki.unit_price AS price,
+                SUM(ki.quantity * ki.unit_price) AS total
+         FROM kot_orders ko
+         JOIN kot_items ki ON ko.id = ki.kot_id
+         JOIN menu_items mi ON ki.menu_item_id = mi.id
+         WHERE ko.booking_id = ? AND ko.status <> 'cancelled'
+         GROUP BY ki.menu_item_id, ki.unit_price, mi.name
+         ORDER BY mi.name`,
+        [b.id]
       );
 
-      // Line items
       const items = [
-        ['Room Charges', 'room', b.nights || 1, roomAmt / (b.nights || 1), roomAmt],
-        ['F&B Charges',  'food', 1, fnbAmt, fnbAmt],
-        ['Laundry',      'laundry', 1, laundryAmt, laundryAmt],
-        ['CGST (6%)',    'tax', 1, cgst, cgst],
-        ['SGST (6%)',    'tax', 1, sgst, sgst],
-      ].filter(i => i[4] > 0);
-
-      for (const [desc, type, qty, price, total_] of items) {
+        ['Room Charges (' + (b.nights || 1) + ' night' + ((b.nights || 1) > 1 ? 's' : '') + ')', 'room', b.nights || 1, f.roomAmt / (b.nights || 1), f.roomAmt],
+      ];
+      // One line per dish
+      for (const fl of foodLines) {
+        items.push([fl.name, 'food', Number(fl.qty), parseFloat(fl.price), parseFloat(fl.total)]);
+      }
+      items.push(
+        ['Laundry',   'laundry', 1, f.laundryAmt, f.laundryAmt],
+        ['CGST (6%)', 'tax', 1, f.cgst, f.cgst],
+        ['SGST (6%)', 'tax', 1, f.sgst, f.sgst],
+      );
+      for (const [desc, type, qty, price, tot] of items.filter(i => Number(i[4]) > 0)) {
         await conn.execute(
           'INSERT INTO invoice_items (invoice_id, description, item_type, quantity, unit_price, total) VALUES (?,?,?,?,?,?)',
-          [invResult.insertId, desc, type, qty, price, total_]
+          [invoiceId, desc, type, qty, price, tot]
         );
       }
+
+      // Record the final settlement payment and link earlier advance payments
+      if (settle > 0) {
+        await conn.execute(
+          `INSERT INTO payments (invoice_id, booking_id, amount, payment_mode, received_by, notes)
+           VALUES (?,?,?,?,?,?)`,
+          [invoiceId, b.id, settle, mode, req.user.id, 'Checkout settlement']
+        );
+      }
+      await conn.execute(
+        'UPDATE payments SET invoice_id = ? WHERE booking_id = ? AND invoice_id IS NULL', [invoiceId, b.id]);
     });
 
     return success(res, {
       booking_ref: b.booking_ref,
-      room_amount: roomAmt, fnb_amount: fnbAmt,
-      laundry_amount: laundryAmt, subtotal,
-      cgst, sgst, total_amount: total,
-      advance_paid: parseFloat(b.advance_paid),
-      balance_due: balance,
+      invoice_id: invoiceId,
+      room_amount: f.roomAmt, fnb_amount: f.fnbAmt, laundry_amount: f.laundryAmt,
+      subtotal: f.subtotal, cgst: f.cgst, sgst: f.sgst,
+      total_amount: f.total, advance_paid: paidAfter, balance_due: 0,
     }, 'Check-out successful');
   } catch (err) { next(err); }
 }
@@ -302,4 +421,5 @@ async function cancelBooking(req, res, next) {
 module.exports = {
   getBookings, getTodayActivity, getBooking,
   createBooking, checkIn, checkOut, cancelBooking,
+  getFolio, recordBookingPayment,
 };

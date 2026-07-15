@@ -1,4 +1,4 @@
-// src/server.js
+
 require('dotenv').config();
 
 const express     = require('express');
@@ -17,6 +17,12 @@ const { startNightAuditCron } = require('./utils/nightAudit');
 
 const app = express();
 
+// ── Trust reverse proxy (Nginx) ─────────────────────────────────
+// Required so req.ip / express-rate-limit key on the REAL client IP
+// instead of the Nginx proxy's IP (which would make every user share
+// one rate-limit bucket). "1" = trust the first hop only.
+app.set('trust proxy', 1);
+
 // ── Security ─────────────────────────────────────────────────
 app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
@@ -29,13 +35,19 @@ app.use(cors({
   allowedHeaders: ['Authorization','Content-Type','X-Requested-With'],
 }));
 
-app.use(rateLimit({
-  windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || 900000),
-  max:      parseInt(process.env.RATE_LIMIT_MAX || 100),
+// General API limiter — generous, since a single dashboard/page load
+// legitimately fires several parallel calls. Health check & static
+// uploads are excluded so they never eat into the budget.
+const apiLimiter = rateLimit({
+  windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || 900000), // 15 min
+  max:      parseInt(process.env.RATE_LIMIT_MAX || 600),          // was 100
   standardHeaders: true,
   legacyHeaders:   false,
   message: { success: false, error: { code: 'RATE_LIMIT', message: 'Too many requests' } },
-}));
+  skip: (req) => req.path === '/health' || req.path.startsWith('/uploads'),
+});
+
+app.use(apiLimiter);
 
 // ── Parsing & compression ─────────────────────────────────────
 app.use(express.json({ limit: '10mb' }));

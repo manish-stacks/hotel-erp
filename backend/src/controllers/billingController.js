@@ -130,59 +130,103 @@ async function getInvoicePdf(req, res, next) {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="Invoice-${inv.invoice_number}.pdf"`);
 
-    const doc = new PDFDocument({ margin: 50, size: 'A4' });
+    const doc = new PDFDocument({ margin: 40, size: 'A4' });
     doc.pipe(res);
 
-    // Header
-    doc.fontSize(22).font('Helvetica-Bold').text(process.env.HOTEL_NAME || 'LuxStay Hotels', { align: 'center' });
-    doc.fontSize(10).font('Helvetica').text(process.env.HOTEL_ADDRESS || '', { align: 'center' });
-    doc.text(`GSTIN: ${process.env.HOTEL_GSTIN || ''} | Phone: ${process.env.HOTEL_PHONE || ''}`, { align: 'center' });
-    doc.moveDown();
-    doc.fontSize(16).font('Helvetica-Bold').text('TAX INVOICE', { align: 'center' });
-    doc.moveDown(0.5);
+    const NAVY = '#1e2030', ACCENT = '#4f46e5', GREY = '#6b7280', LINE = '#e5e7eb';
+    const L = 40, R = 555, W = R - L;
+    const money = (n) => 'INR ' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-    // Invoice meta
-    doc.fontSize(10).font('Helvetica');
-    const col1x = 50, col2x = 350;
-    doc.text(`Invoice No: ${inv.invoice_number}`, col1x); doc.moveUp(); doc.text(`Date: ${inv.created_at?.slice(0,10)}`, col2x);
-    doc.text(`Guest: ${inv.guest_name}`, col1x);          doc.moveUp(); doc.text(`Room: ${inv.room_number || 'N/A'}`, col2x);
-    doc.text(`Phone: ${inv.phone}`, col1x);               doc.moveUp(); doc.text(`Booking: ${inv.booking_ref || 'N/A'}`, col2x);
-    if (inv.gstin) doc.text(`Guest GSTIN: ${inv.gstin}`, col1x);
-    doc.moveDown();
+    // ── Header band ──
+    doc.rect(0, 0, 595, 90).fill(NAVY);
+    doc.fillColor('white').fontSize(22).font('Helvetica-Bold')
+      .text(process.env.HOTEL_NAME || 'LuxStay Hotels & Resorts', L, 26);
+    doc.fontSize(8.5).font('Helvetica').fillColor('#c7c9d9')
+      .text(process.env.HOTEL_ADDRESS || 'New Delhi, India', L, 54)
+      .text(`GSTIN: ${process.env.HOTEL_GSTIN || '07AAACL1234A1Z5'}   |   Phone: ${process.env.HOTEL_PHONE || '+91 11 4000 0000'}`, L, 67);
+    doc.fillColor('white').fontSize(18).font('Helvetica-Bold').text('TAX INVOICE', L, 30, { width: W, align: 'right' });
+    doc.fontSize(9).font('Helvetica').fillColor('#c7c9d9').text(inv.invoice_number, L, 56, { width: W, align: 'right' });
 
-    // Table header
-    doc.rect(50, doc.y, 495, 20).fill('#1e2030').fillColor('white');
-    const y = doc.y + 5;
-    doc.fontSize(9).text('Description', 55, y);
-    doc.text('Qty', 290, y); doc.text('Rate', 340, y); doc.text('Amount', 430, y);
-    doc.fillColor('black').moveDown(1.5);
+    // ── Bill-to / meta ──
+    let y = 110;
+    doc.fillColor(NAVY).fontSize(9).font('Helvetica-Bold').text('BILLED TO', L, y);
+    doc.text('INVOICE DETAILS', 320, y);
+    y += 15;
+    doc.font('Helvetica').fillColor('#111').fontSize(10);
+    doc.text(inv.guest_name || '', L, y, { width: 260 });
+    doc.fillColor(GREY).fontSize(9)
+      .text(inv.phone || '', L, y + 15)
+      .text(inv.email || '', L, y + 28)
+      .text(inv.gstin ? `GSTIN: ${inv.gstin}` : '', L, y + 41);
 
-    let rowY = doc.y;
-    items.forEach((item, i) => {
-      const bg = i % 2 === 0 ? '#f8f8f8' : '#ffffff';
-      doc.rect(50, rowY, 495, 18).fill(bg).fillColor('black');
-      doc.fontSize(9).text(item.description, 55, rowY + 4);
-      doc.text(String(item.quantity), 290, rowY + 4);
-      doc.text(`₹${parseFloat(item.unit_price).toLocaleString('en-IN')}`, 330, rowY + 4);
-      doc.text(`₹${parseFloat(item.total).toLocaleString('en-IN')}`, 420, rowY + 4);
-      rowY += 20;
-    });
+    const metaR = (label, val, dy) => {
+      doc.fillColor(GREY).fontSize(9).font('Helvetica').text(label, 320, y + dy);
+      doc.fillColor('#111').font('Helvetica-Bold').text(val || '-', 410, y + dy, { width: 145, align: 'right' });
+    };
+    metaR('Date', (inv.created_at ? String(inv.created_at).slice(0, 10) : ''), 0);
+    metaR('Booking', inv.booking_ref || 'N/A', 14);
+    metaR('Room', inv.room_number ? `${inv.room_number} (${inv.room_type || ''})` : 'N/A', 28);
+    metaR('Status', String(inv.status || '').toUpperCase(), 42);
 
-    doc.moveDown(2);
-    const summaryX = 350;
-    doc.fontSize(10);
-    doc.text(`Subtotal:`,     summaryX).moveUp().text(`₹${parseFloat(inv.subtotal).toLocaleString('en-IN')}`, 480, doc.y, { width: 60, align: 'right' });
-    doc.text(`CGST (6%):`,    summaryX).moveUp().text(`₹${parseFloat(inv.cgst_amount).toLocaleString('en-IN')}`, 480, doc.y, { width: 60, align: 'right' });
-    doc.text(`SGST (6%):`,    summaryX).moveUp().text(`₹${parseFloat(inv.sgst_amount).toLocaleString('en-IN')}`, 480, doc.y, { width: 60, align: 'right' });
-    doc.rect(summaryX, doc.y, 200, 1).fill('#333').fill('black');
-    doc.moveDown(0.3).font('Helvetica-Bold').fontSize(12);
-    doc.text(`Total:`,        summaryX).moveUp().text(`₹${parseFloat(inv.total_amount).toLocaleString('en-IN')}`, 480, doc.y, { width: 60, align: 'right' });
-    doc.font('Helvetica').fontSize(10);
-    doc.text(`Paid:`,         summaryX).moveUp().text(`₹${parseFloat(inv.paid_amount).toLocaleString('en-IN')}`, 480, doc.y, { width: 60, align: 'right' });
-    doc.text(`Balance Due:`,  summaryX).moveUp().text(`₹${parseFloat(inv.balance_due).toLocaleString('en-IN')}`, 480, doc.y, { width: 60, align: 'right' });
+    // ── Items table ──
+    y += 70;
+    doc.rect(L, y, W, 22).fill(NAVY);
+    doc.fillColor('white').fontSize(9).font('Helvetica-Bold');
+    doc.text('DESCRIPTION', L + 10, y + 7);
+    doc.text('QTY', 330, y + 7, { width: 40, align: 'right' });
+    doc.text('RATE', 400, y + 7, { width: 70, align: 'right' });
+    doc.text('AMOUNT', 475, y + 7, { width: 70, align: 'right' });
+    y += 22;
 
-    doc.moveDown(3).fontSize(9).text('Thank you for staying with us!', { align: 'center' });
-    doc.text(`SAC Code: ${process.env.HOTEL_SAC_CODE || '996311'} | Subject to ${process.env.HOTEL_ADDRESS ? 'Mumbai' : 'local'} jurisdiction`, { align: 'center' });
+    const typeLabel = { room: 'Accommodation', food: 'Food & Beverage', laundry: 'Laundry', tax: 'Taxes', other: 'Other' };
+    const order = ['room', 'food', 'laundry', 'other', 'tax'];
+    const grouped = {};
+    items.forEach(it => { (grouped[it.item_type] || (grouped[it.item_type] = [])).push(it); });
+
+    doc.font('Helvetica').fontSize(9);
+    for (const type of order) {
+      const list = grouped[type];
+      if (!list || !list.length) continue;
+      // section label
+      doc.fillColor(ACCENT).fontSize(8).font('Helvetica-Bold').text((typeLabel[type] || type).toUpperCase(), L + 6, y + 5);
+      y += 18;
+      doc.font('Helvetica').fillColor('#111').fontSize(9);
+      list.forEach((it, i) => {
+        if (i % 2 === 0) { doc.rect(L, y, W, 18).fill('#f7f7fb'); doc.fillColor('#111'); }
+        doc.fillColor('#111').text(it.description, L + 12, y + 5, { width: 300 });
+        doc.text(String(it.quantity), 330, y + 5, { width: 40, align: 'right' });
+        doc.text(money(it.unit_price), 390, y + 5, { width: 80, align: 'right' });
+        doc.text(money(it.total), 470, y + 5, { width: 75, align: 'right' });
+        y += 18;
+      });
+      y += 4;
+      if (y > 680) { doc.addPage(); y = 50; }
+    }
+
+    // ── Totals ──
+    doc.moveTo(L, y).lineTo(R, y).strokeColor(LINE).stroke();
+    y += 10;
+    const totRow = (label, val, opts = {}) => {
+      doc.font(opts.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(opts.big ? 12 : 10)
+        .fillColor(opts.color || '#111');
+      doc.text(label, 330, y, { width: 120, align: 'right' });
+      doc.text(money(val), 455, y, { width: 100, align: 'right' });
+      y += opts.big ? 20 : 16;
+    };
+    totRow('Subtotal', inv.subtotal);
+    totRow('CGST (6%)', inv.cgst_amount);
+    totRow('SGST (6%)', inv.sgst_amount);
+    doc.moveTo(330, y + 2).lineTo(R, y + 2).strokeColor(NAVY).stroke();
+    y += 8;
+    totRow('TOTAL', inv.total_amount, { bold: true, big: true, color: NAVY });
+    totRow('Paid', inv.paid_amount, { color: '#0f7a52' });
+    if (Number(inv.balance_due) > 0) totRow('Balance Due', inv.balance_due, { bold: true, color: '#b8382c' });
+
+    // ── Footer ──
+    doc.fontSize(8.5).font('Helvetica').fillColor(GREY)
+      .text('Thank you for staying with us. We hope to welcome you again soon!', L, 770, { width: W, align: 'center' })
+      .text(`SAC Code: ${process.env.HOTEL_SAC_CODE || '996311'}  |  This is a computer-generated invoice.`, L, 783, { width: W, align: 'center' });
+
     doc.end();
   } catch (err) { next(err); }
 }
@@ -219,4 +263,11 @@ async function createExpense(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { getInvoices, getInvoice, createInvoice, recordPayment, getInvoicePdf, getExpenses, createExpense };
+async function getExpenseCategories(req, res, next) {
+  try {
+    const rows = await query('SELECT id, name FROM expense_categories ORDER BY name');
+    return success(res, rows);
+  } catch (err) { next(err); }
+}
+
+module.exports = { getInvoices, getInvoice, createInvoice, recordPayment, getInvoicePdf, getExpenses, createExpense, getExpenseCategories };

@@ -22,7 +22,7 @@ export default function HousekeepingPage() {
   useEffect(() => {
     load();
     api.get('/rooms?limit=100').then(r => setRooms(r.data.data));
-    api.get('/staff').then(r => setStaff(r.data.data));
+    api.get('/staff/assignable').then(r => setStaff(r.data.data));
   }, []);
 
   async function updateStatus(id: number, status: string) {

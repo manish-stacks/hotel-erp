@@ -18,7 +18,7 @@ async function authenticate(req, res, next) {
 
     // Load user with role
     const [user] = await query(
-      `SELECT u.id, u.name, u.email, u.is_active, r.name AS role
+      `SELECT u.id, u.name, u.email, u.is_active, u.custom_permissions, r.name AS role
        FROM users u JOIN roles r ON u.role_id = r.id
        WHERE u.id = ?`,
       [payload.sub]
@@ -27,15 +27,25 @@ async function authenticate(req, res, next) {
     if (!user)            throw new UnauthorizedError('User not found');
     if (!user.is_active)  throw new UnauthorizedError('Account disabled');
 
-    // Load permissions for this role
-    const perms = await query(
-      `SELECT p.module, p.action
-       FROM role_permissions rp
-       JOIN permissions p ON rp.permission_id = p.id
-       JOIN roles r ON rp.role_id = r.id
-       WHERE r.name = ?`,
-      [user.role]
-    );
+    // Effective permissions: custom per-user set if enabled, else the role's set
+    let perms;
+    if (user.custom_permissions) {
+      perms = await query(
+        `SELECT p.module, p.action
+         FROM user_permissions up JOIN permissions p ON up.permission_id = p.id
+         WHERE up.user_id = ?`,
+        [user.id]
+      );
+    } else {
+      perms = await query(
+        `SELECT p.module, p.action
+         FROM role_permissions rp
+         JOIN permissions p ON rp.permission_id = p.id
+         JOIN roles r ON rp.role_id = r.id
+         WHERE r.name = ?`,
+        [user.role]
+      );
+    }
 
     req.user = {
       id:          user.id,
@@ -62,7 +72,8 @@ function authorize(module, action) {
   return (req, res, next) => {
     if (!req.user) return next(new UnauthorizedError());
 
-    const allowed = req.user.role === 'owner' || req.user.permissions.some(
+    // Owner and Manager have unrestricted access
+    const allowed = req.user.role === 'owner' || req.user.role === 'manager' || req.user.permissions.some(
       p => p.module === module && p.action === action
     );
 

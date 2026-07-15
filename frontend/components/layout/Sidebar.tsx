@@ -6,7 +6,7 @@ import { useAuth } from '@/lib/auth';
 import {
   LayoutDashboard, BedDouble, CalendarCheck, Users, UtensilsCrossed,
   ChefHat, Package, Receipt, UserCog, Shirt, BarChart3, Settings,
-  LogOut, Crown,
+  LogOut, Crown, Droplets, ScrollText,
 } from 'lucide-react';
 
 const NAV_ITEMS = [
@@ -20,7 +20,9 @@ const NAV_ITEMS = [
   { href: '/billing',      label: 'Billing',      icon: Receipt,         module: 'billing' },
   { href: '/staff',        label: 'Staff',        icon: UserCog,         module: 'staff' },
   { href: '/housekeeping', label: 'Housekeeping', icon: Shirt,           module: 'rooms' },
+  { href: '/laundry',      label: 'Laundry',      icon: Droplets,        module: 'bookings' },
   { href: '/reports',      label: 'Reports',      icon: BarChart3,       module: 'reports' },
+  { href: '/logs',         label: 'System Logs',  icon: ScrollText,      module: 'settings' },
   { href: '/settings',     label: 'Settings',     icon: Settings,        module: 'settings' },
 ];
 
